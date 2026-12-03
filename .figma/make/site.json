@@ -1,0 +1,17 @@
+{
+  "title": "Planova AI — Plan smarter. Rest better.",
+  "description": "QCU students and professors plan workloads, deadlines, and focused study sessions while tracking wellness and accessing burnout support.",
+  "icons": {
+    "icon": "/favicon.png"
+  },
+  "customScripts": {
+    "headEnd": "<link rel=\"manifest\" href=\"/manifest.json\"><meta name=\"theme-color\" content=\"#2563EB\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\"><link rel=\"apple-touch-icon\" href=\"/icon-192.png\">"
+  },
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
