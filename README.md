@@ -85,7 +85,7 @@ vercel            # preview deployment
 vercel --prod     # production
 ```
 
-Or import the repository at <https://vercel.com/new> with **Root Directory = `Planova`**. No environment variables are required.
+Or import the repository at <https://vercel.com/new> (the app is at the repository root; the defaults from `vercel.json` apply). No environment variables are required.
 
 Camera (Focus Guard), **Install app**, service worker and notifications require a secure context: they work on the HTTPS Vercel URL and on `http://localhost`, but **not** on plain-HTTP LAN addresses such as `http://192.168.x.x:8443`.
 
