@@ -3,10 +3,12 @@ import type { Page, User } from "../types";
 import { initials, useFocusTimer } from "../services/store";
 import { remainingMs } from "../services/focus";
 import useNow from "../utils/useNow";
+import { useCloudStatus } from "../services/cloud";
 import Icon from "./Icon";
 
 export default function Topbar({ user, page, setPage, logout }: { user: User; page: Page; setPage: (p: Page) => void; logout: () => void }) {
   const [menu, setMenu] = useState(false);
+  const cloud = useCloudStatus();
   const focus = useFocusTimer();
   const focusRunning = focus.status === "running";
   const now = useNow(focusRunning ? 1000 : 60_000);
@@ -37,6 +39,7 @@ export default function Topbar({ user, page, setPage, logout }: { user: User; pa
             <Icon name="timer" size={14} /> {focus.mode === "focus" ? "Focus" : "Break"} {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </button>
         )}
+        {cloud.error && online && <span className="offline-pill sync-error" title={cloud.error}>Sync issue</span>}
         {!online && <span className="offline-pill" title="Changes are saved on this device and Planova uses its offline planner.">Offline</span>}
         <button className="icon-btn" aria-label="Notifications"><Icon name="bell" /></button>
         <button className="user-menu-button" onClick={() => setMenu(!menu)}>

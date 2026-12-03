@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { CLOUD } from "./firebaseConfig";
 import type { DeadlineKind, FocusLogEntry, FocusTimer, FollowUpRequest, FollowUpStatus, Membership, Plan, PlanBlock, PlanSource, PostedDeadline, Prefs, Role, Section, Task, User, WellnessCheck } from "../types";
 
 /**
@@ -266,7 +267,43 @@ function migrate(parsed: State): State {
   return next;
 }
 
+// ---------- cloud mode (Firebase) ----------
+// In cloud mode the shared data (profiles, tasks, sections, …) comes from Firestore listeners
+// (services/cloud.ts). Only device-local things are kept in localStorage: the focus timer/log and
+// device preferences such as the Gemini key, which never leaves this browser.
+
+const DEVICE_KEY = "planova.device.v1";
+export const DEVICE_PREF_KEYS = ["geminiKey", "geminiModel", "geminiFallbacks", "guardSound", "guardVolume", "guardDemoVolume"] as const;
+
+function emptyState(): State {
+  return {
+    version: STATE_VERSION, users: [], sessionUserId: null, pendingGoogle: null, tasks: [], prefs: {}, plans: {},
+    sections: [], memberships: [], postedDeadlines: [], wellnessChecks: [], followUpRequests: [], focusTimers: {}, focusLog: [], seedLevel: SEED_LEVEL,
+  };
+}
+
+interface DeviceCache {
+  focusTimers: State["focusTimers"];
+  focusLog: State["focusLog"];
+  devicePrefs: Record<string, Partial<Prefs>>;
+}
+
+function loadDevice(): DeviceCache {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DEVICE_KEY) ?? "{}");
+    return { focusTimers: raw.focusTimers ?? {}, focusLog: raw.focusLog ?? [], devicePrefs: raw.devicePrefs ?? {} };
+  } catch {
+    return { focusTimers: {}, focusLog: [], devicePrefs: {} };
+  }
+}
+
+const pickDevicePrefs = (p: Partial<Prefs> = {}) => Object.fromEntries(DEVICE_PREF_KEYS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) as Partial<Prefs>;
+
 function load(): State {
+  if (CLOUD) {
+    const d = loadDevice();
+    return { ...emptyState(), focusTimers: d.focusTimers, focusLog: d.focusLog, prefs: d.devicePrefs as Record<string, Prefs> };
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -284,6 +321,11 @@ const listeners = new Set<() => void>();
 
 function persist() {
   try {
+    if (CLOUD) {
+      const devicePrefs = Object.fromEntries(Object.entries(state.prefs).map(([uid, p]) => [uid, pickDevicePrefs(p)]));
+      localStorage.setItem(DEVICE_KEY, JSON.stringify({ focusTimers: state.focusTimers, focusLog: state.focusLog.slice(-500), devicePrefs }));
+      return;
+    }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // storage full or blocked: keep working in memory
@@ -303,8 +345,36 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-// Keep multiple tabs in sync.
-if (typeof window !== "undefined") {
+/** For the cloud sync engine: observe every state change. */
+export const subscribeStore = subscribe;
+
+/** Cloud sync: apply data that arrived from Firestore (the sync engine already knows it, so it isn't pushed back). */
+export function applyRemote(updater: (s: State) => State) {
+  setState(updater);
+}
+
+/** Cloud sign-in finished: the profile came from users/{uid}; device prefs stay local. */
+export function cloudSignedIn(user: User, cloudPrefs: Partial<Prefs>) {
+  setState((s) => ({
+    ...s,
+    users: [...s.users.filter((u) => u.id !== user.id), user],
+    sessionUserId: user.id,
+    pendingGoogle: null,
+    prefs: { ...s.prefs, [user.id]: { ...DEFAULT_PREFS, ...cloudPrefs, ...pickDevicePrefs(s.prefs[user.id]) } },
+  }));
+}
+
+/** Cloud sign-out: drop every synced record from memory (device-local timer/prefs stay). */
+export function cloudSignedOut() {
+  setState((s) => ({ ...emptyState(), focusTimers: s.focusTimers, focusLog: s.focusLog, prefs: Object.fromEntries(Object.entries(s.prefs).map(([uid, p]) => [uid, pickDevicePrefs(p)])) as Record<string, Prefs> }));
+}
+
+export function setPendingGoogle(pending: PendingGoogle | null) {
+  setState((s) => ({ ...s, pendingGoogle: pending }));
+}
+
+// Keep multiple tabs in sync (local mode; Firestore listeners do this in cloud mode).
+if (typeof window !== "undefined" && !CLOUD) {
   window.addEventListener("storage", (e) => {
     if (e.key !== STORAGE_KEY) return;
     state = load();

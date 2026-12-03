@@ -1,0 +1,102 @@
+rules_version = '2';
+
+// Planova AI — Firestore security rules.
+// Roles live in users/{uid}.role. Students and Professors pick their role at sign-up;
+// "Guidance" can only be set by an administrator (Firebase console / Admin SDK), never by a client.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isUser(uid) { return signedIn() && request.auth.uid == uid; }
+    function myRole() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role; }
+    function onlyChanged(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    // ---------- private user data: owner only ----------
+    match /users/{uid} {
+      allow read: if isUser(uid);
+      allow create: if isUser(uid)
+        && request.resource.data.role in ['Student', 'Professor']
+        && !('password' in request.resource.data);
+      // Profile/prefs are editable, the role is not.
+      allow update: if isUser(uid) && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+
+      // tasks, plans, wellness check-ins: nobody else can read them (not professors, not Guidance).
+      match /{collection}/{docId} {
+        allow read, write: if isUser(uid) && collection in ['tasks', 'plans', 'wellness'];
+      }
+    }
+
+    // ---------- sections ----------
+    // Invite codes: anyone signed in can look up ONE code (get), but cannot list them.
+    match /sectionCodes/{code} {
+      allow get: if signedIn();
+      allow list: if signedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if signedIn() && myRole() == 'Professor'
+        && request.resource.data.ownerId == request.auth.uid
+        && code.size() == 6;
+      allow update: if signedIn() && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.sectionId == resource.data.sectionId;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /sections/{sid} {
+      function memberPath() { return /databases/$(database)/documents/sections/$(sid)/members/$(request.auth.uid); }
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || exists(memberPath()));
+      allow create: if signedIn() && myRole() == 'Professor' && request.resource.data.ownerId == request.auth.uid;
+      allow update: if signedIn() && resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == request.auth.uid;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      function sectionOwner() { return get(/databases/$(database)/documents/sections/$(sid)).data.ownerId; }
+      function isSectionOwner() { return signedIn() && sectionOwner() == request.auth.uid; }
+
+      // Join requests / roster. Doc id = the student's uid.
+      match /members/{studentUid} {
+        allow read: if isUser(studentUid) || isSectionOwner();
+        // A student may only ask to join (pending) for themselves.
+        allow create: if isUser(studentUid) && myRole() == 'Student'
+          && request.resource.data.uid == studentUid
+          && request.resource.data.status == 'pending';
+        // The professor decides; a declined student may ask again (back to pending).
+        allow update: if (isSectionOwner()
+              && onlyChanged(['status', 'decidedAt'])
+              && request.resource.data.status in ['pending', 'accepted', 'declined'])
+          || (isUser(studentUid)
+              && resource.data.status == 'declined'
+              && request.resource.data.status == 'pending'
+              && onlyChanged(['status', 'requestedAt', 'decidedAt']));
+        // Professor removes; a student can cancel a pending request or dismiss a declined one.
+        allow delete: if isSectionOwner() || (isUser(studentUid) && resource.data.status != 'accepted');
+      }
+
+      // Posted deadlines: professor writes; accepted students read.
+      match /deadlines/{did} {
+        allow read: if isSectionOwner()
+          || (signedIn() && get(memberPath()).data.status == 'accepted');
+        allow write: if isSectionOwner();
+      }
+    }
+
+    // A student's own memberships across sections (collection-group query on uid).
+    match /{path=**}/members/{studentUid} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ---------- Guidance follow-ups: consented summary only ----------
+    match /followUpRequests/{id} {
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'New'
+        && request.resource.data.keys().hasOnly(['id', 'checkId', 'userId', 'name', 'role', 'program', 'summary', 'createdAt', 'status', 'updatedAt'])
+        && request.resource.data.summary is string && request.resource.data.summary.size() <= 520
+        && myRole() in ['Student', 'Professor'];
+      // Guidance reads the queue; a requester can see their own request's status.
+      allow read: if signedIn() && (myRole() == 'Guidance' || resource.data.userId == request.auth.uid);
+      allow update: if signedIn() && myRole() == 'Guidance'
+        && onlyChanged(['status', 'updatedAt'])
+        && request.resource.data.status in ['New', 'Contacted', 'Resolved'];
+      allow delete: if false;
+    }
+  }
+}

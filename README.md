@@ -146,27 +146,55 @@ AI-generated changes are presented as previews. Users must explicitly apply prop
 
 ## 8. Implementation and Data Architecture
 
-The current hackathon implementation operates primarily on the client side.
+Planova AI runs in one of two modes. Without configuration it operates entirely on the client side (**local mode**). When the `VITE_FIREBASE_*` variables are set it switches to **cloud mode**: Firebase Authentication and Cloud Firestore with real-time sync across devices.
 
 | Component                           | Implementation Status                                  |
 | ----------------------------------- | ------------------------------------------------------ |
-| Account and Role Management         | Local browser storage                                  |
-| Academic Tasks and Personal Plans   | Local browser storage                                  |
-| Sections and Enrollment             | Local browser storage                                  |
-| Wellness Check-ins                  | Local browser storage                                  |
-| Guidance Follow-up Requests         | Local browser storage                                  |
-| Firebase Authentication / Firestore | Not integrated                                         |
-| Google Sign-In                      | Simulated locally                                      |
+| Account and Role Management         | Firebase Auth (cloud mode) · local storage otherwise   |
+| Academic Tasks and Personal Plans   | Firestore (cloud mode) · local storage otherwise       |
+| Sections and Enrollment             | Firestore (cloud mode) · local storage otherwise       |
+| Wellness Check-ins                  | Firestore, owner-only (cloud mode) · local otherwise   |
+| Guidance Follow-up Requests         | Firestore (cloud mode) · local storage otherwise       |
+| Firebase Authentication / Firestore | Integrated; enabled by `VITE_FIREBASE_*` configuration |
+| Google Sign-In                      | Real (Firebase) in cloud mode · simulated locally      |
 | Google Gemini API                   | Functional when configured with a valid API key        |
 | Focus Guard                         | On-device computer vision processing                   |
 | Notifications and Reminders         | Browser notifications                                  |
 | Progressive Web App                 | Installable application with offline app-shell support |
 
-**Data Persistence:** Application data is stored using the browser's `localStorage`. Data is available across demonstration accounts within the same browser but is not synchronized across devices.
+**Data Persistence:** In cloud mode, data is stored in Cloud Firestore and synchronized live across devices, with an offline cache. In local mode, data is stored in the browser's `localStorage` and is available across demonstration accounts within the same browser only. Device-only settings (Gemini API key, Focus Guard sound, focus timer) always stay in the browser.
 
 **Focus Guard Privacy:** Camera frames are processed locally in the browser. Video footage is not recorded, stored, or uploaded by the application. Required computer vision models are downloaded on initial use and cached for subsequent sessions.
 
-**Security Consideration:** The current implementation is intended for demonstration purposes. Role-based access and data visibility are enforced through the client-side application and local data layer. A production deployment handling actual student information requires server-side authentication, authorization, secure data storage, and appropriate database security policies.
+**Security Consideration:** In cloud mode, access is enforced server-side by `firestore.rules`. In local mode, role-based access is enforced only by the client application, so local mode is intended for demonstration.
+
+### Firebase Cloud Mode Setup
+
+1. Create a Firebase project and add a **Web app**; copy its configuration.
+2. **Authentication → Sign-in method:** enable **Email/Password** and **Google**. Under **Authorized domains**, add the deployed domain (for example `planova-ai.vercel.app`).
+3. **Firestore Database:** create the database, then deploy the security rules and index:
+   ```bash
+   npx firebase-tools login
+   npx firebase-tools deploy --only firestore:rules,firestore:indexes --project <project-id>
+   ```
+4. Copy `.env.example` to `.env.local` and fill in the `VITE_FIREBASE_*` values. `.env.local` is excluded from version control.
+5. Seed the demonstration data (accounts, roles including Guidance, sections `QCU3A7` and `DBS2B9`, deadlines, follow-ups) with a service-account key from **Project settings → Service accounts → Generate new private key**. Save it as `service-account.json` (excluded from version control):
+   ```bash
+   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json pnpm seed
+   ```
+6. The **Guidance** role is assigned only by an administrator (Firestore console or Admin SDK). Clients can never set or change a role.
+
+| Firestore Path                                | Access                                                               |
+| --------------------------------------------- | -------------------------------------------------------------------- |
+| `users/{uid}`                                 | Owner only; role fixed after sign-up                                 |
+| `users/{uid}/tasks`, `/plans`, `/wellness`    | Owner only (not professors, not Guidance)                            |
+| `sections/{id}`                               | Owning professor; students who requested to join                     |
+| `sectionCodes/{code}`                         | Single-code lookup for signed-in users; no listing                   |
+| `sections/{id}/members/{studentUid}`          | Student creates a pending request; professor accepts/declines/removes |
+| `sections/{id}/deadlines`                     | Professor writes; accepted students read                             |
+| `followUpRequests/{id}`                       | Created with consent (summary only); only Guidance reads and updates status |
+
+Security rules tests run against the Firestore emulator (requires Java 11+): `pnpm test:rules`. Local emulators for development: `pnpm emulators`.
 
 ## 9. Privacy and Data Access
 
@@ -193,7 +221,18 @@ vercel --prod
 
 Alternatively, import the repository directly through the [Vercel Dashboard](https://vercel.com/new).
 
-No environment variables are required for the default demonstration build.
+No environment variables are required for the default (local mode) demonstration build. To deploy in cloud mode, add the following under **Vercel → Project → Settings → Environment Variables**, then redeploy (Vite embeds them at build time):
+
+| Variable                            | Source                              |
+| ----------------------------------- | ----------------------------------- |
+| `VITE_FIREBASE_API_KEY`             | Firebase web-app configuration      |
+| `VITE_FIREBASE_AUTH_DOMAIN`         | `<project-id>.firebaseapp.com`      |
+| `VITE_FIREBASE_PROJECT_ID`          | Firebase project ID                 |
+| `VITE_FIREBASE_STORAGE_BUCKET`      | `<project-id>.firebasestorage.app`  |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Firebase web-app configuration      |
+| `VITE_FIREBASE_APP_ID`              | Firebase web-app configuration      |
+
+The Firebase web configuration is public by design; data is protected by the Firestore security rules and the authorized domains list.
 
 **Secure Context Requirement:** Camera access, PWA installation, service workers, and browser notifications require HTTPS or a localhost environment. These features are supported on the deployed HTTPS application.
 
@@ -212,12 +251,18 @@ src/
     ├── assistant.ts
     ├── focus.ts
     ├── focusGuard.ts
-    └── reminders.ts
+    ├── reminders.ts
+    ├── firebaseConfig.ts
+    ├── firebase.ts
+    └── cloud.ts
 
 public/
 ├── manifest.json
 ├── sw.js
 └── icons/
+
+firestore.rules · firestore.indexes.json · firebase.json
+scripts/seed.mjs · tests/firestore.rules.test.mjs · .env.example
 ```
 
 ## 12. Project Objective

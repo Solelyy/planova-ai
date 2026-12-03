@@ -4,6 +4,9 @@ import { canAccess, firstPage, hashToPage, pageToHash } from "./routes";
 import { logout as storeLogout, useAppState, useCurrentUser } from "./services/store";
 import { useReminders } from "./services/reminders";
 import { useFocusTicker } from "./services/focus";
+import { CLOUD } from "./services/firebaseConfig";
+import { cloudLogout, startCloud, useCloudStatus } from "./services/cloud";
+import Logo from "./components/Logo";
 import AIAssistant from "./components/AIAssistant";
 import BottomNav from "./components/BottomNav";
 import Sidebar from "./components/Sidebar";
@@ -38,6 +41,8 @@ const CalendarPage = lazy(() => import("./pages/CalendarPage"));
 export default function App() {
   const { pendingGoogle } = useAppState();
   const user = useCurrentUser();
+  const cloud = useCloudStatus();
+  useEffect(() => { if (CLOUD) startCloud(); }, []);
   useReminders(user);
   useFocusTicker(user);
   const [hashPage, setHashPage] = useState<Page | null>(readHash);
@@ -84,10 +89,14 @@ export default function App() {
   }, []);
 
   const logout = useCallback(() => {
-    storeLogout();
+    if (CLOUD) void cloudLogout();
+    else storeLogout();
     setHashPage(null);
   }, []);
 
+  if (!cloud.ready) {
+    return <div className="cloud-splash"><Logo /><span className="spinner" /><small>Connecting to Planova…</small></div>;
+  }
   if (!user) return <Auth key={pendingGoogle ? "pending" : "fresh"} pendingGoogle={pendingGoogle} />;
 
   let content: ReactElement;

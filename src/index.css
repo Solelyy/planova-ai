@@ -676,3 +676,7 @@
   .welcome-row .action-row { flex-wrap: wrap; }
   .welcome-row .action-row .btn, .welcome-row > .btn { flex: 1 1 auto; }
 }
+
+/* ---------- Cloud mode ---------- */
+.cloud-splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: var(--ice); color: var(--muted); font-size: 12px; }
+.offline-pill.sync-error { background: var(--red-pale); color: #b42318; cursor: help; }

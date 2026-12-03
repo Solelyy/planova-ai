@@ -8,6 +8,8 @@ import Field from "../components/Field";
 import FormError from "../components/FormError";
 import Icon from "../components/Icon";
 import TaskModal from "../components/TaskModal";
+import { CLOUD } from "../services/firebaseConfig";
+import { cloudJoin } from "../services/cloud";
 
 export const JOIN_CODE_KEY = "planova.pendingJoinCode";
 
@@ -37,9 +39,12 @@ export default function Classes() {
   const [adding, setAdding] = useState<Partial<TaskInput> | null>(null);
   const inPlan = useMemo(() => new Map(tasks.filter((t) => t.externalId).map((t) => [t.externalId, t])), [tasks]);
 
-  const join = () => {
+  const [joining, setJoining] = useState(false);
+  const join = async () => {
     setSuccess(null);
-    const r = joinSection(code);
+    setJoining(true);
+    const r = CLOUD ? await cloudJoin(code) : joinSection(code);
+    setJoining(false);
     if (!r.ok) return setError(r.error);
     setError(null);
     setCode("");
@@ -58,7 +63,7 @@ export default function Classes() {
           <form onSubmit={(e) => { e.preventDefault(); join(); }}>
             <Field placeholder="Invite link or code (e.g. QCU3A7)" value={code} onChange={(v) => { setCode(v); setError(null); }} />
             <FormError message={error} />
-            <Button type="submit" className="full" disabled={!code.trim()}>Request to join</Button>
+            <Button type="submit" className="full" disabled={!code.trim() || joining}>{joining ? "Sending…" : "Request to join"}</Button>
           </form>
           {success && <div className="inline-notice post-ok"><Icon name="check" size={16} /><span>{success}</span></div>}
           <div className="notice"><Icon name="timer" /><span>Requests stay pending until your professor approves them. Professors see only your name, program and section — never your schedule.</span></div>

@@ -7,7 +7,7 @@
  * - Never touches API calls (Gemini, Firebase), non-GET requests, or Vite dev
  *   modules, so development and live data behave normally.
  */
-const VERSION = "planova-v7";
+const VERSION = "planova-v8";
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const SCOPE = self.registration.scope; // e.g. http://localhost:8443/
@@ -35,8 +35,8 @@ async function precache() {
       const res = await cache.match(url);
       const code = res ? await res.text() : "";
       for (const m of code.matchAll(/["'`]((?:\.\/|\/?assets\/)[\w.-]+\.(?:js|css))["'`]/g)) {
-        // Skip the large Focus Guard ML libraries — they're cached on first use instead.
-        if (!/vision_bundle|coco-ssd|tfjs|dist-/.test(m[1])) chunks.add(new URL(m[1], url).href);
+        // Skip large optional chunks (Focus Guard ML, Firebase SDK) — cached on first use instead.
+        if (!/vision_bundle|coco-ssd|tfjs|dist-|index.esm-/.test(m[1])) chunks.add(new URL(m[1], url).href);
       }
     }
     await Promise.all([...chunks].map((url) => cache.add(url).catch(() => undefined)));

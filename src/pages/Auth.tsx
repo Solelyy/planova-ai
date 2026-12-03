@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Role } from "../types";
 import { cancelPendingGoogle, completeGoogleProfile, googleSignIn, login, loginDemo, signup, type PendingGoogle } from "../services/store";
+import { CLOUD } from "../services/firebaseConfig";
+import { cloudCompleteProfile, cloudDemo, cloudGoogle, cloudLogin, cloudLogout, cloudSignup } from "../services/cloud";
 import Badge from "../components/Badge";
 import Button from "../components/Button";
 import Card from "../components/Card";
@@ -26,17 +28,33 @@ export default function Auth({ pendingGoogle }: { pendingGoogle: PendingGoogle |
   const [googleForm, setGoogleForm] = useState({ email: "", name: "" });
   const [profileForm, setProfileForm] = useState({ name: pendingGoogle?.name ?? "", role: "Student" as Role, program: "", section: "" });
 
+  const [busy, setBusy] = useState(false);
   const go = (next: View) => { setError(null); setView(next); };
-  const openGoogle = (from: "login" | "signup") => { setGoogleFrom(from); go("google"); };
 
-  const submitLogin = () => {
-    const r = login(loginForm.email, loginForm.password);
-    if (!r.ok) setError(r.error);
+  /** Cloud calls are async; local ones return immediately. Either way, show errors inline. */
+  const run = async (fn: () => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string }) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fn();
+      if (!r.ok) setError(r.error ?? "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
   };
-  const submitSignup = () => {
-    const r = signup(signupForm);
-    if (!r.ok) setError(r.error);
+
+  // Cloud mode: real Google popup. Local mode: the simulated Google screen.
+  const openGoogle = (from: "login" | "signup") => {
+    if (!CLOUD) { setGoogleFrom(from); go("google"); return; }
+    run(async () => {
+      const r = await cloudGoogle();
+      return r.status === "error" ? { ok: false, error: r.error } : { ok: true };
+    });
   };
+
+  const submitLogin = () => run(() => (CLOUD ? cloudLogin(loginForm.email, loginForm.password) : login(loginForm.email, loginForm.password)));
+  const submitSignup = () => run(() => (CLOUD ? cloudSignup(signupForm) : signup(signupForm)));
+  const demo = (role: Role) => run(() => (CLOUD ? cloudDemo(role) : (loginDemo(role), { ok: true })));
   const submitGoogle = () => {
     const r = googleSignIn(googleForm.email, googleForm.name);
     if (r.status === "error") return setError(r.error);
@@ -45,10 +63,7 @@ export default function Auth({ pendingGoogle }: { pendingGoogle: PendingGoogle |
       go("complete");
     }
   };
-  const submitProfile = () => {
-    const r = completeGoogleProfile(profileForm);
-    if (!r.ok) setError(r.error);
-  };
+  const submitProfile = () => run(() => (CLOUD ? cloudCompleteProfile(profileForm) : completeGoogleProfile(profileForm)));
 
   const signupLabels = programLabels(signupForm.role);
   const profileLabels = programLabels(profileForm.role);
@@ -83,13 +98,13 @@ export default function Auth({ pendingGoogle }: { pendingGoogle: PendingGoogle |
                 <Field label="Password" type="password" placeholder="Enter your password" autoComplete="current-password" value={loginForm.password} onChange={(password) => setLoginForm((f) => ({ ...f, password }))} required />
               </div>
               <FormError message={error} />
-              <Button type="submit" className="full">Log in <Icon name="arrow" size={16} /></Button>
+              <Button type="submit" className="full" disabled={busy}>Log in <Icon name="arrow" size={16} /></Button>
               <div className="divider"><span>or</span></div>
               <Button variant="secondary" className="full" onClick={() => openGoogle("login")}><span className="google-g">G</span> Continue with Google</Button>
               <p className="auth-switch">New to Planova? <button type="button" onClick={() => go("signup")}>Sign up</button></p>
               <div className="demo-box">
                 <span>Demo accounts (hackathon)</span>
-                <div>{(["Student", "Professor", "Guidance"] as Role[]).map((role) => <button type="button" key={role} onClick={() => loginDemo(role)}>{role}</button>)}</div>
+                <div>{(["Student", "Professor", "Guidance"] as Role[]).map((role) => <button type="button" key={role} disabled={busy} onClick={() => demo(role)}>{role}</button>)}</div>
               </div>
             </form>
           )}
@@ -113,7 +128,7 @@ export default function Auth({ pendingGoogle }: { pendingGoogle: PendingGoogle |
                 <Field label={signupLabels.section} placeholder={signupLabels.sectionPh} value={signupForm.section} onChange={(section) => setSignupForm((f) => ({ ...f, section }))} />
               </div>
               <FormError message={error} />
-              <Button type="submit" className="full">Create account</Button>
+              <Button type="submit" className="full" disabled={busy}>Create account</Button>
               <div className="divider"><span>or</span></div>
               <Button variant="secondary" className="full" onClick={() => openGoogle("signup")}><span className="google-g">G</span> Continue with Google</Button>
               <div className="notice"><Icon name="user" size={18} /><span>QCU Guidance accounts are provided by the university and cannot be created here.</span></div>
@@ -129,7 +144,7 @@ export default function Auth({ pendingGoogle }: { pendingGoogle: PendingGoogle |
                 <Field label="Display name" placeholder="As shown on your Google account" autoComplete="name" value={googleForm.name} onChange={(name) => setGoogleForm((f) => ({ ...f, name }))} />
               </div>
               <FormError message={error} />
-              <Button type="submit" className="full">Continue <Icon name="arrow" size={16} /></Button>
+              <Button type="submit" className="full" disabled={busy}>Continue <Icon name="arrow" size={16} /></Button>
               <div className="notice"><Icon name="sparkles" size={18} /><span>Demo mode: Google sign-in is simulated on this device until Firebase is configured.</span></div>
             </form>
           )}
@@ -151,8 +166,8 @@ export default function Auth({ pendingGoogle }: { pendingGoogle: PendingGoogle |
                 <Field label={profileLabels.section} placeholder={profileLabels.sectionPh} value={profileForm.section} onChange={(section) => setProfileForm((f) => ({ ...f, section }))} />
               </div>
               <FormError message={error} />
-              <Button type="submit" className="full">Complete profile</Button>
-              <p className="auth-switch">Not you? <button type="button" onClick={() => { cancelPendingGoogle(); go("login"); }}>Use another account</button></p>
+              <Button type="submit" className="full" disabled={busy}>Complete profile</Button>
+              <p className="auth-switch">Not you? <button type="button" onClick={() => { if (CLOUD) void cloudLogout(); else cancelPendingGoogle(); go("login"); }}>Use another account</button></p>
             </form>
           )}
         </Card>
