@@ -1,2 +1,5 @@
 # AgentPlat packages this default favicon directly from source without LFS hydration.
 favicon.png -filter -diff -merge -text
+# PWA icons are served directly by static hosts (e.g. Vercel without Git LFS), so keep them as regular blobs.
+icon-192.png -filter -diff -merge -text
+icon-512.png -filter -diff -merge -text
